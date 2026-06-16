@@ -9,20 +9,24 @@
     font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
     background: #0d1117; color: #e6edf3; }
 
-  /* AR中に重ねるUI（dom-overlay） */
   #overlay { position: fixed; inset: 0; pointer-events: none; }
   #overlay .panel { pointer-events: auto; }
   #hud { position: absolute; left: 10px; top: 10px;
     background: rgba(13,17,23,0.6); border: 1px solid rgba(255,255,255,0.18);
-    border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5; max-width: 220px; }
+    border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5; max-width: 240px; }
   .bar { height: 9px; border-radius: 5px; margin-top: 4px;
     background: linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725); }
   .legrow { display: flex; justify-content: space-between; font-size: 10px; color: #c9d1d9; margin-top: 2px; }
-  #buttons { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); display: flex; gap: 8px; }
+  #sizeLabel { margin-top: 6px; font-weight: 500; }
+  .ref { margin-top: 3px; font-size: 10px; color: #9aa4ae; }
+
+  #sizes { position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); display: flex; gap: 6px; }
+  #sizes button { padding: 8px 12px; font-size: 12px; color: #fff; border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 18px; background: rgba(13,17,23,0.8); }
+  #buttons { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); display: flex; gap: 8px; }
   #buttons button { padding: 10px 16px; font-size: 13px; color: #fff; border: 1px solid rgba(255,255,255,0.25);
     border-radius: 22px; background: rgba(13,17,23,0.8); }
 
-  /* 起動前・非対応メッセージ */
   #msg { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column;
     align-items: center; justify-content: center; text-align: center; padding: 24px; }
   #msg h1 { font-size: 20px; margin: 0 0 8px; }
@@ -37,6 +41,13 @@
       <div>気流の速さ</div>
       <div class="bar"></div>
       <div class="legrow"><span>遅い</span><span>速い（ダミー）</span></div>
+      <div id="sizeLabel">領域: 3×2×3 m</div>
+      <div class="ref">緑の立方体＝1m基準（1:1確認用）</div>
+    </div>
+    <div id="sizes" class="panel hidden">
+      <button data-x="4" data-y="2.5" data-z="4">小 4m</button>
+      <button data-x="12" data-y="6" data-z="12">中 12m</button>
+      <button data-x="29" data-y="10" data-z="13">実寸 29×13×10</button>
     </div>
     <div id="buttons" class="panel hidden">
       <button id="replaceBtn">正面に再配置</button>
@@ -48,7 +59,7 @@
     <h1>CFD-AR レベル3（歩き回り）</h1>
     <p id="msgText">準備中…</p>
     <p style="margin-top:14px; font-size:12px; color:#7d8590;">
-      下の「START AR」を押す → 床にカメラを向ける → 目の前に気流が出ます。歩いて近づいたり回り込んだりできます。</p>
+      「START AR」→ 床にカメラを向ける → 目の前に気流。歩いて近づく/回り込める。サイズは下のボタンで変更可。</p>
   </div>
 
   <script type="importmap">
@@ -62,25 +73,24 @@
     import * as THREE from 'three';
     import { ARButton } from 'three/addons/webxr/ARButton.js';
 
-    // ===== 気流パラメータ（テスト用に小さめ。本番の部屋スケールは DIM=(29,10,13) に） =====
-    const DIM = new THREE.Vector3(3, 2, 3);  // 幅×高さ×奥行き(m)
-    const COUNT = 5000;
-    const SPEED = 1.2;                        // 移流速度 m/s（本番は2〜3程度）
-    const POINT_SIZE = 0.05;                  // 粒子サイズ(m)（本番は0.16程度）
+    // ===== 気流パラメータ（既定はテスト用3m。ボタンで実寸29×13×10に変更可） =====
+    let DIM = new THREE.Vector3(3, 2, 3);     // 幅×高さ×奥行き(m)
+    const COUNT = 6000;
+    const SPEED = 1.5;                        // 移流速度 m/s（実airflowは数m/s程度）
     const MAX_SPEED = 1.06;
 
-    // viridis風カラーランプ
     const RAMP = [[0.267,0.005,0.329],[0.231,0.322,0.545],[0.128,0.567,0.551],[0.369,0.789,0.383],[0.993,0.906,0.144]];
     function ramp(t, out){ t=t<0?0:(t>1?1:t); var x=t*(RAMP.length-1); var i=Math.min(Math.floor(x),RAMP.length-2);
       var f=x-i, a=RAMP[i], b=RAMP[i+1]; out[0]=a[0]+(b[0]-a[0])*f; out[1]=a[1]+(b[1]-a[1])*f; out[2]=a[2]+(b[2]-a[2])*f; }
-
-    // 合成速度場（flow-field.js と同じ：部屋の循環気流）。nx,ny,nz ∈ [-0.5,0.5]
     function velocity(nx, ny, nz, out){
       out.set(Math.tanh(ny*3.0), -Math.sin(nx*Math.PI)*0.5, 0.25*Math.sin(nx*Math.PI)*Math.cos(ny*Math.PI));
       return out;
     }
+    // サイズに応じた粒子サイズ（大きい領域ほど大きく）
+    function pointSizeFor(){ return Math.max(0.04, Math.min(0.22, Math.max(DIM.x,DIM.z)/120)); }
 
-    let renderer, scene, camera, group, points, positions, colors, ages, life;
+    let renderer, scene, camera, group, points, mat, box, refCube;
+    let positions, colors, ages, life;
     let paused = false, needsPlace = false, lastT = 0;
     const tmp = new THREE.Vector3(), col3 = [0,0,0];
 
@@ -92,7 +102,7 @@
 
     function init(){
       scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 100);
+      camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 200);
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.setPixelRatio(devicePixelRatio);
       renderer.setSize(innerWidth, innerHeight);
@@ -110,6 +120,11 @@
         paused = !paused; e.target.textContent = paused ? '再生' : '一時停止';
       });
       document.getElementById('replaceBtn').addEventListener('click', function(){ needsPlace = true; });
+      document.querySelectorAll('#sizes button').forEach(function(b){
+        b.addEventListener('click', function(){
+          setSize(parseFloat(b.dataset.x), parseFloat(b.dataset.y), parseFloat(b.dataset.z));
+        });
+      });
 
       if (navigator.xr && navigator.xr.isSessionSupported) {
         navigator.xr.isSessionSupported('immersive-ar').then(function(ok){
@@ -137,11 +152,13 @@
       renderer.xr.addEventListener('sessionstart', function(){
         hideMsg();
         document.getElementById('hud').classList.remove('hidden');
+        document.getElementById('sizes').classList.remove('hidden');
         document.getElementById('buttons').classList.remove('hidden');
-        needsPlace = true;          // 最初のフレームで目の前に配置
+        needsPlace = true;
       });
       renderer.xr.addEventListener('sessionend', function(){
         document.getElementById('hud').classList.add('hidden');
+        document.getElementById('sizes').classList.add('hidden');
         document.getElementById('buttons').classList.add('hidden');
         showMsg('ARを終了しました。もう一度「START AR」で再開できます。');
       });
@@ -159,18 +176,24 @@
       var geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      var mat = new THREE.PointsMaterial({ size: POINT_SIZE, sizeAttenuation: true, vertexColors: true,
+      mat = new THREE.PointsMaterial({ size: pointSizeFor(), sizeAttenuation: true, vertexColors: true,
         map: sprite(), transparent: true, opacity: 0.95, depthWrite: false });
       points = new THREE.Points(geo, mat);
       group.add(points);
 
-      // 領域の枠（任意）
-      var box = new THREE.LineSegments(
+      box = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(DIM.x, DIM.y, DIM.z)),
         new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.4 }));
       box.position.set(0, DIM.y*0.5, 0);
       group.add(box);
       scene.add(group);
+
+      // 1m基準キューブ（スケール1:1の確認用）
+      refCube = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),
+        new THREE.LineBasicMaterial({ color: 0x39ff14 }));
+      refCube.visible = false;
+      scene.add(refCube);
     }
 
     function sprite(){
@@ -184,13 +207,26 @@
     function respawn(i, randAge){
       var ix=i*3;
       positions[ix]   = (Math.random()-0.5)*DIM.x;
-      positions[ix+1] = Math.random()*DIM.y;            // 0..高さ（床から上）
+      positions[ix+1] = Math.random()*DIM.y;
       positions[ix+2] = (Math.random()-0.5)*DIM.z;
       life[i] = 2.0 + Math.random()*3.0;
       ages[i] = randAge ? Math.random()*life[i] : 0;
     }
 
-    // ARセッション中、カメラの2m前・床(y=0)に領域を置く
+    // 領域サイズ変更（実空間に合わせる）
+    function setSize(x,y,z){
+      DIM.set(x,y,z);
+      for (var i=0;i<COUNT;i++) respawn(i, true);
+      points.geometry.attributes.position.needsUpdate = true;
+      mat.size = pointSizeFor();
+      box.geometry.dispose();
+      box.geometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(DIM.x, DIM.y, DIM.z));
+      box.position.set(0, DIM.y*0.5, 0);
+      document.getElementById('sizeLabel').textContent = '領域: ' + DIM.x + '×' + DIM.y + '×' + DIM.z + ' m';
+      needsPlace = true;
+    }
+
+    // カメラの少し前・床(y=0)に配置。1m基準キューブも手前に置く
     function placeInFront(){
       var camPos = new THREE.Vector3(); camera.getWorldPosition(camPos);
       var dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0;
@@ -200,6 +236,9 @@
       group.position.set(p.x, 0, p.z);
       group.rotation.y = Math.atan2(dir.x, dir.z);
       group.visible = true;
+      var rp = camPos.clone().add(dir.clone().multiplyScalar(1.2));
+      refCube.position.set(rp.x, 0.5, rp.z);
+      refCube.visible = true;
     }
 
     function render(t){
