@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>CFD-AR レベル2（マーカー自動認識＋ジャイロ360°保持）</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #000;
+  html, body { margin: 0; height: 100%; overflow: hidden;
     font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; color: #e6edf3; }
+  /* AR.jsのカメラ映像を画面いっぱいに（真っ暗対策・不透明背景は置かない） */
+  video { object-fit: cover; }
 
   #intro { position: fixed; inset: 0; z-index: 30; background: #0d1117;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
