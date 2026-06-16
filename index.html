@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>CFD-AR デモ</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden;
+    font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+
+  /* スタート画面（iOSのカメラ起動はユーザー操作起点が必要） */
+  #intro { position: fixed; inset: 0; z-index: 30; background: #0d1117; color: #e6edf3;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; }
+  #intro h1 { font-size: 20px; margin: 0 0 8px; }
+  #intro p { font-size: 14px; color: #b9c2cc; line-height: 1.7; max-width: 340px; margin: 4px 0; }
+  #startBtn { margin-top: 20px; padding: 12px 28px; font-size: 16px; cursor: pointer;
+    background: #1f6feb; color: #fff; border: none; border-radius: 10px; }
+  #startBtn:active { background: #1858c4; }
+
+  /* HUD（カメラ映像の上） */
+  #hud { position: fixed; left: 10px; top: 10px; z-index: 20;
+    background: rgba(13,17,23,0.62); color: #e6edf3; border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5; max-width: 220px; }
+  .bar { height: 9px; border-radius: 5px; margin-top: 4px;
+    background: linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725); }
+  .legrow { display: flex; justify-content: space-between; font-size: 10px; color: #c9d1d9; margin-top: 2px; }
+  #pauseBtn { margin-top: 8px; width: 100%; padding: 7px; cursor: pointer;
+    background: #1f6feb; color: #fff; border: none; border-radius: 7px; font-size: 12px; }
+
+  /* マーカー未検出ヒント */
+  #hint { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20;
+    background: rgba(13,17,23,0.78); color: #fff; padding: 8px 16px; border-radius: 20px;
+    font-size: 13px; }
+  .hidden { display: none !important; }
+</style>
+<script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.5/aframe/build/aframe-ar.js"></script>
+<script src="flow-field.js"></script>
+</head>
+<body>
+
+  <div id="intro">
+    <h1>CFD-AR デモ</h1>
+    <p>「Hiro」マーカーにカメラを向けると、気流の流れが実空間に重なって表示されます。</p>
+    <p>明るい場所で、マーカー全体が画面に入るようにかざしてください。</p>
+    <button id="startBtn">体験を開始</button>
+    <p style="margin-top:16px; font-size:12px; color:#7d8590;">開始するとカメラの使用許可を求められます。</p>
+  </div>
+
+  <div id="hud" class="hidden">
+    <div>気流の速さ</div>
+    <div class="bar"></div>
+    <div class="legrow"><span>遅い</span><span>速い（ダミー）</span></div>
+    <button id="pauseBtn">一時停止</button>
+  </div>
+
+  <div id="hint" class="hidden">Hiroマーカーにカメラを向けてください</div>
+
+  <a-scene embedded vr-mode-ui="enabled: false"
+    renderer="alpha: true; antialias: true; colorManagement: true"
+    arjs="sourceType: webcam; detectionMode: mono; debugUIEnabled: false; trackingMethod: best;">
+
+    <a-marker preset="hiro" id="marker"
+      smooth="true" smoothCount="6" smoothTolerance="0.01" smoothThreshold="3">
+      <a-entity flow-field="count: 5000; dim: 1.4 1.0 1.0; speed: 0.6; pointSize: 0.035"
+                position="0 0.5 0"></a-entity>
+      <a-box position="0 0.5 0" width="1.4" height="1.0" depth="1.0"
+             material="color: #38bdf8; wireframe: true; shader: flat; opacity: 0.5"></a-box>
+    </a-marker>
+
+    <a-entity camera></a-entity>
+  </a-scene>
+
+  <script>
+    (function () {
+      var intro = document.getElementById('intro');
+      var hud = document.getElementById('hud');
+      var hint = document.getElementById('hint');
+      var startBtn = document.getElementById('startBtn');
+      var pauseBtn = document.getElementById('pauseBtn');
+      var marker = document.getElementById('marker');
+      var paused = false;
+
+      startBtn.addEventListener('click', function () {
+        intro.classList.add('hidden');
+        hud.classList.remove('hidden');
+        hint.classList.remove('hidden');
+      });
+
+      pauseBtn.addEventListener('click', function () {
+        paused = !paused;
+        window.FlowField.setPaused(paused);
+        pauseBtn.textContent = paused ? '再生' : '一時停止';
+      });
+
+      marker.addEventListener('markerFound', function () { hint.classList.add('hidden'); });
+      marker.addEventListener('markerLost', function () { hint.classList.remove('hidden'); });
+    })();
+  </script>
+</body>
+</html>

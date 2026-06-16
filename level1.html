@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>CFD-AR レベル1（360°見回し）</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117;
+    font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; color: #e6edf3; }
+
+  /* カメラ映像（最背面） */
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; background: #0d1117; }
+  /* A-Frameシーン（カメラ映像の上に透過合成） */
+  a-scene { position: fixed; inset: 0; z-index: 1; }
+
+  /* スタート画面 */
+  #intro { position: fixed; inset: 0; z-index: 30; background: #0d1117;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; }
+  #intro h1 { font-size: 20px; margin: 0 0 8px; }
+  #intro p { font-size: 14px; color: #b9c2cc; line-height: 1.7; max-width: 360px; margin: 4px 0; }
+  #startBtn { margin-top: 20px; padding: 12px 28px; font-size: 16px; cursor: pointer;
+    background: #1f6feb; color: #fff; border: none; border-radius: 10px; }
+
+  /* HUD */
+  #hud { position: fixed; left: 10px; top: 10px; z-index: 20;
+    background: rgba(13,17,23,0.6); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.5; max-width: 220px; }
+  .bar { height: 9px; border-radius: 5px; margin-top: 4px;
+    background: linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725); }
+  .legrow { display: flex; justify-content: space-between; font-size: 10px; color: #c9d1d9; margin-top: 2px; }
+
+  /* 下部ボタン */
+  #controls { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20;
+    display: flex; gap: 8px; }
+  #controls button { padding: 10px 16px; font-size: 13px; cursor: pointer; color: #fff;
+    border: none; border-radius: 22px; background: #1f6feb; }
+  #controls button.sub { background: rgba(13,17,23,0.78); border: 1px solid rgba(255,255,255,0.25); }
+
+  #banner { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20;
+    background: rgba(13,17,23,0.8); padding: 8px 16px; border-radius: 20px; font-size: 13px; }
+  .hidden { display: none !important; }
+</style>
+<script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
+<script src="flow-field.js"></script>
+</head>
+<body>
+
+  <video id="cam" autoplay muted playsinline></video>
+
+  <div id="intro">
+    <h1>CFD-AR レベル1</h1>
+    <p>その場に立って、スマホを動かすと360°ぐるりと気流を見回せます（歩かなくてOK）。</p>
+    <p>開始したら<strong>マーカー（部屋の正面の基準）にカメラを向けて「正面に設定」</strong>を押してください。</p>
+    <button id="startBtn">体験を開始</button>
+    <p style="margin-top:14px; font-size:12px; color:#7d8590;">カメラと「モーションとセンサー」の使用許可を求められます。</p>
+  </div>
+
+  <div id="hud" class="hidden">
+    <div>気流の速さ</div>
+    <div class="bar"></div>
+    <div class="legrow"><span>遅い</span><span>速い（ダミー）</span></div>
+  </div>
+
+  <div id="banner" class="hidden">マーカーを正面に見て「正面に設定」を押してください</div>
+
+  <div id="controls" class="hidden">
+    <button id="alignBtn">正面に設定</button>
+    <button id="pauseBtn" class="sub">一時停止</button>
+  </div>
+
+  <a-scene embedded vr-mode-ui="enabled: false" renderer="alpha: true; antialias: true; colorManagement: true">
+    <!-- 部屋スケールの気流（29m x 高さ10m x 13m）。viewerはこの中に立つ -->
+    <a-entity id="room" position="0 0 0">
+      <a-entity flow-field="count: 9000; dim: 29 10 13; speed: 3; pointSize: 0.16; maxSpeed: 1.06"
+                position="0 5 0"></a-entity>
+      <a-box position="0 5 0" width="29" height="10" depth="13"
+             material="color: #38bdf8; wireframe: true; shader: flat; opacity: 0.25"></a-box>
+    </a-entity>
+
+    <!-- ジャイロ(マジックウィンドウ)で360°見回すカメラ。視点は床から1.6m -->
+    <a-entity id="cameraRig" position="0 1.6 0">
+      <a-camera id="cam3d" look-controls="magicWindowTrackingEnabled: true; mouseEnabled: true; touchEnabled: true"
+                wasd-controls-enabled="false" position="0 0 0"></a-camera>
+    </a-entity>
+  </a-scene>
+
+  <script>
+    (function () {
+      var intro = document.getElementById('intro');
+      var hud = document.getElementById('hud');
+      var banner = document.getElementById('banner');
+      var controls = document.getElementById('controls');
+      var startBtn = document.getElementById('startBtn');
+      var alignBtn = document.getElementById('alignBtn');
+      var pauseBtn = document.getElementById('pauseBtn');
+      var room = document.getElementById('room');
+      var cam3d = document.getElementById('cam3d');
+      var paused = false;
+
+      // 背面カメラ起動（失敗してもシーンは動く＝PC確認用）
+      function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { return; }
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+          .then(function (stream) { document.getElementById('cam').srcObject = stream; })
+          .catch(function (e) { console.warn('カメラ取得不可（PC確認時は正常）:', e && e.name); });
+      }
+
+      // iOS用: モーションセンサーの許可をユーザー操作起点で取得
+      function requestMotion() {
+        try {
+          if (typeof DeviceOrientationEvent !== 'undefined' &&
+              typeof DeviceOrientationEvent.requestPermission === 'function') {
+            return DeviceOrientationEvent.requestPermission().catch(function () {});
+          }
+        } catch (e) {}
+        return Promise.resolve();
+      }
+
+      startBtn.addEventListener('click', function () {
+        requestMotion().then(function () {
+          startCamera();
+          intro.classList.add('hidden');
+          hud.classList.remove('hidden');
+          banner.classList.remove('hidden');
+          controls.classList.remove('hidden');
+        });
+      });
+
+      // 「正面に設定」: 今カメラが向いている方位(ヨー)に部屋の正面を合わせる
+      alignBtn.addEventListener('click', function () {
+        var yaw = cam3d.object3D.rotation.y; // ラジアン
+        room.object3D.rotation.y = yaw;
+        banner.textContent = '正面を設定しました。スマホを回して360°見回せます';
+        setTimeout(function () { banner.classList.add('hidden'); }, 2500);
+      });
+
+      pauseBtn.addEventListener('click', function () {
+        paused = !paused;
+        window.FlowField.setPaused(paused);
+        pauseBtn.textContent = paused ? '再生' : '一時停止';
+      });
+    })();
+  </script>
+</body>
+</html>

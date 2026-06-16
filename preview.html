@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CFD-AR デモ（プレビュー：カメラ不要）</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3;
+    font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  #hud { position: fixed; left: 12px; top: 12px; z-index: 10;
+    background: rgba(13,17,23,0.72); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 10px; padding: 12px 14px; max-width: 280px; font-size: 13px; line-height: 1.6; }
+  #hud h1 { font-size: 15px; margin: 0 0 6px; font-weight: 600; }
+  #hud p { margin: 4px 0; color: #b9c2cc; }
+  .legend { margin-top: 8px; }
+  .bar { height: 10px; border-radius: 5px;
+    background: linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725); }
+  .legrow { display: flex; justify-content: space-between; font-size: 11px; color: #9aa4ae; margin-top: 3px; }
+  button { margin-top: 10px; width: 100%; padding: 8px 10px; cursor: pointer;
+    background: #1f6feb; color: #fff; border: none; border-radius: 8px; font-size: 13px; }
+  button:active { background: #1858c4; }
+  .note { margin-top: 8px; font-size: 11px; color: #7d8590; }
+</style>
+<script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/aframe-orbit-controls@1.3.0/dist/aframe-orbit-controls.min.js"></script>
+<script src="flow-field.js"></script>
+</head>
+<body>
+  <div id="hud">
+    <h1>CFD-AR デモ（プレビュー）</h1>
+    <p>合成データの気流可視化。ドラッグで視点回転、ホイールで拡大縮小。</p>
+    <div class="legend">
+      <div class="bar"></div>
+      <div class="legrow"><span>遅い</span><span>速い（相対値・ダミー）</span></div>
+    </div>
+    <button id="pauseBtn">一時停止</button>
+    <div class="note">青い枠＝CFD計算領域。実データ接続後は実寸の気流に置き換わります。</div>
+  </div>
+
+  <a-scene background="color: #0d1117" renderer="antialias: true; colorManagement: true"
+           vr-mode-ui="enabled: false">
+    <a-entity id="rig"
+      animation="property: rotation; to: 0 360 0; loop: true; dur: 40000; easing: linear">
+      <a-entity flow-field="count: 7000; dim: 1.4 1.0 1.0; speed: 0.6; pointSize: 0.03"
+                position="0 0.5 0"></a-entity>
+      <a-box position="0 0.5 0" width="1.4" height="1.0" depth="1.0"
+             material="color: #38bdf8; wireframe: true; shader: flat; opacity: 0.6"></a-box>
+      <a-entity geometry="primitive: plane; width: 3; height: 3" rotation="-90 0 0"
+                material="color: #161b22; shader: flat; side: double; opacity: 0.6"></a-entity>
+    </a-entity>
+
+    <a-entity camera position="0 1.3 3"
+      orbit-controls="target: 0 0.5 0; minDistance: 0.8; maxDistance: 12; initialPosition: 0 1.3 3; rotateSpeed: 0.4"></a-entity>
+    <a-entity light="type: ambient; intensity: 0.9"></a-entity>
+  </a-scene>
+
+  <script>
+    (function () {
+      var paused = false;
+      var btn = document.getElementById('pauseBtn');
+      var rig = document.getElementById('rig');
+      btn.addEventListener('click', function () {
+        paused = !paused;
+        window.FlowField.setPaused(paused);
+        btn.textContent = paused ? '再生' : '一時停止';
+        // 視点の自動回転も連動して止める
+        if (paused) { rig.removeAttribute('animation'); }
+        else { rig.setAttribute('animation', 'property: rotation; to: 0 360 0; loop: true; dur: 40000; easing: linear'); }
+      });
+    })();
+  </script>
+</body>
+</html>
