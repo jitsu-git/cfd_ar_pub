@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>CFD-AR レベル3（WebXR 歩き回り）</title>
+<title>CFD-AR レベル3（WebXR 歩き回り・基準点合わせ）</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden;
     font-family: -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
@@ -19,6 +19,11 @@
   .legrow { display: flex; justify-content: space-between; font-size: 10px; color: #c9d1d9; margin-top: 2px; }
   #sizeLabel { margin-top: 6px; font-weight: 500; }
   .ref { margin-top: 3px; font-size: 10px; color: #9aa4ae; }
+
+  #placeBanner { position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
+    background: rgba(13,17,23,0.85); padding: 10px 16px; border-radius: 22px; font-size: 13px; text-align: center; }
+  #placeBanner button { margin-left: 10px; padding: 6px 12px; font-size: 12px; color: #fff;
+    border: 1px solid rgba(255,255,255,0.3); border-radius: 16px; background: rgba(31,111,235,0.9); }
 
   #sizes { position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); display: flex; gap: 6px; }
   #sizes button { padding: 8px 12px; font-size: 12px; color: #fff; border: 1px solid rgba(255,255,255,0.25);
@@ -37,6 +42,9 @@
 <body>
 
   <div id="overlay">
+    <div id="placeBanner" class="panel hidden">床の基準点（目印）をタップして原点に設定
+      <button id="frontBtn">目の前に置く</button></div>
+
     <div id="hud" class="panel hidden">
       <div>気流の速さ</div>
       <div class="bar"></div>
@@ -50,7 +58,7 @@
       <button data-x="29" data-y="10" data-z="13">実寸 29×13×10</button>
     </div>
     <div id="buttons" class="panel hidden">
-      <button id="replaceBtn">正面に再配置</button>
+      <button id="resetBtn">置き直す</button>
       <button id="pauseBtn">一時停止</button>
     </div>
   </div>
@@ -59,7 +67,7 @@
     <h1>CFD-AR レベル3（歩き回り）</h1>
     <p id="msgText">準備中…</p>
     <p style="margin-top:14px; font-size:12px; color:#7d8590;">
-      「START AR」→ 床にカメラを向ける → 目の前に気流。歩いて近づく/回り込める。サイズは下のボタンで変更可。</p>
+      「START AR」→ 床に緑のリングが出る → 基準点をタップ → そこにCFDが固定。歩いて近づく/回り込める。</p>
   </div>
 
   <script type="importmap">
@@ -73,10 +81,9 @@
     import * as THREE from 'three';
     import { ARButton } from 'three/addons/webxr/ARButton.js';
 
-    // ===== 気流パラメータ（既定はテスト用3m。ボタンで実寸29×13×10に変更可） =====
-    let DIM = new THREE.Vector3(3, 2, 3);     // 幅×高さ×奥行き(m)
+    let DIM = new THREE.Vector3(3, 2, 3);
     const COUNT = 6000;
-    const SPEED = 1.5;                        // 移流速度 m/s（実airflowは数m/s程度）
+    const SPEED = 1.5;
     const MAX_SPEED = 1.06;
 
     const RAMP = [[0.267,0.005,0.329],[0.231,0.322,0.545],[0.128,0.567,0.551],[0.369,0.789,0.383],[0.993,0.906,0.144]];
@@ -86,17 +93,21 @@
       out.set(Math.tanh(ny*3.0), -Math.sin(nx*Math.PI)*0.5, 0.25*Math.sin(nx*Math.PI)*Math.cos(ny*Math.PI));
       return out;
     }
-    // サイズに応じた粒子サイズ（大きい領域ほど大きく）
     function pointSizeFor(){ return Math.max(0.04, Math.min(0.22, Math.max(DIM.x,DIM.z)/120)); }
 
-    let renderer, scene, camera, group, points, mat, box, refCube;
+    let renderer, scene, camera, group, points, mat, box, refCube, reticle;
     let positions, colors, ages, life;
-    let paused = false, needsPlace = false, lastT = 0;
+    let paused = false, placed = false, lastT = 0;
+    let hitTestSource = null, hitTestRequested = false;
     const tmp = new THREE.Vector3(), col3 = [0,0,0];
 
     const msgText = document.getElementById('msgText');
     function showMsg(t){ document.getElementById('msg').classList.remove('hidden'); msgText.textContent = t; }
     function hideMsg(){ document.getElementById('msg').classList.add('hidden'); }
+    function showPlaceMode(on){
+      document.getElementById('placeBanner').classList.toggle('hidden', !on);
+      ['hud','sizes','buttons'].forEach(function(id){ document.getElementById(id).classList.toggle('hidden', on); });
+    }
 
     init();
 
@@ -112,6 +123,19 @@
 
       buildFlow();
 
+      // 床用レティクル（hit-testの当たり位置を示す緑のリング）
+      reticle = new THREE.Mesh(
+        new THREE.RingGeometry(0.10, 0.14, 32).rotateX(-Math.PI/2),
+        new THREE.MeshBasicMaterial({ color: 0x39ff14 }));
+      reticle.matrixAutoUpdate = false;
+      reticle.visible = false;
+      scene.add(reticle);
+
+      // 画面タップ（XR select）で配置
+      var controller = renderer.xr.getController(0);
+      controller.addEventListener('select', onSelect);
+      scene.add(controller);
+
       window.addEventListener('resize', function(){
         camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
         renderer.setSize(innerWidth, innerHeight);
@@ -119,7 +143,8 @@
       document.getElementById('pauseBtn').addEventListener('click', function(e){
         paused = !paused; e.target.textContent = paused ? '再生' : '一時停止';
       });
-      document.getElementById('replaceBtn').addEventListener('click', function(){ needsPlace = true; });
+      document.getElementById('resetBtn').addEventListener('click', enterPlaceMode);
+      document.getElementById('frontBtn').addEventListener('click', placeInFront);
       document.querySelectorAll('#sizes button').forEach(function(b){
         b.addEventListener('click', function(){
           setSize(parseFloat(b.dataset.x), parseFloat(b.dataset.y), parseFloat(b.dataset.z));
@@ -142,26 +167,52 @@
       msgText.textContent = '準備OK。下の「START AR」を押してください。';
       var btn = ARButton.createButton(renderer, {
         requiredFeatures: ['local-floor'],
-        optionalFeatures: ['dom-overlay'],
+        optionalFeatures: ['hit-test', 'dom-overlay', 'anchors'],
         domOverlay: { root: document.getElementById('overlay') }
       });
       btn.style.position = 'fixed'; btn.style.bottom = '24px'; btn.style.left = '50%';
       btn.style.transform = 'translateX(-50%)'; btn.style.zIndex = '10';
       document.body.appendChild(btn);
 
-      renderer.xr.addEventListener('sessionstart', function(){
-        hideMsg();
-        document.getElementById('hud').classList.remove('hidden');
-        document.getElementById('sizes').classList.remove('hidden');
-        document.getElementById('buttons').classList.remove('hidden');
-        needsPlace = true;
-      });
+      renderer.xr.addEventListener('sessionstart', function(){ hideMsg(); enterPlaceMode(); });
       renderer.xr.addEventListener('sessionend', function(){
-        document.getElementById('hud').classList.add('hidden');
-        document.getElementById('sizes').classList.add('hidden');
-        document.getElementById('buttons').classList.add('hidden');
+        showPlaceMode(false); placed = false; hitTestSource = null; hitTestRequested = false;
         showMsg('ARを終了しました。もう一度「START AR」で再開できます。');
       });
+    }
+
+    function enterPlaceMode(){
+      placed = false; group.visible = false; refCube.visible = false;
+      showPlaceMode(true);
+    }
+
+    // hit-testの当たり位置（レティクル）にCFDを固定
+    function onSelect(){
+      if (!placed && reticle.visible) {
+        group.position.setFromMatrixPosition(reticle.matrix);
+        var toCam = new THREE.Vector3(); camera.getWorldPosition(toCam);
+        toCam.sub(group.position); toCam.y = 0;
+        if (toCam.lengthSq() > 1e-6) group.rotation.y = Math.atan2(toCam.x, toCam.z);
+        finishPlacement();
+      }
+    }
+    // hit-testが取れない端末向けフォールバック：目の前に置く
+    function placeInFront(){
+      var camPos = new THREE.Vector3(); camera.getWorldPosition(camPos);
+      var dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0;
+      if (dir.lengthSq() < 1e-6) dir.set(0,0,-1); dir.normalize();
+      var p = camPos.clone().add(dir.clone().multiplyScalar(2 + DIM.z*0.5));
+      group.position.set(p.x, 0, p.z);
+      group.rotation.y = Math.atan2(dir.x, dir.z);
+      finishPlacement();
+    }
+    function finishPlacement(){
+      placed = true;
+      group.visible = true;
+      reticle.visible = false;
+      refCube.position.set(group.position.x, 0.5, group.position.z);
+      refCube.visible = true;
+      showPlaceMode(false);
     }
 
     function buildFlow(){
@@ -188,7 +239,6 @@
       group.add(box);
       scene.add(group);
 
-      // 1m基準キューブ（スケール1:1の確認用）
       refCube = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(1,1,1)),
         new THREE.LineBasicMaterial({ color: 0x39ff14 }));
@@ -213,7 +263,6 @@
       ages[i] = randAge ? Math.random()*life[i] : 0;
     }
 
-    // 領域サイズ変更（実空間に合わせる）
     function setSize(x,y,z){
       DIM.set(x,y,z);
       for (var i=0;i<COUNT;i++) respawn(i, true);
@@ -223,28 +272,32 @@
       box.geometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(DIM.x, DIM.y, DIM.z));
       box.position.set(0, DIM.y*0.5, 0);
       document.getElementById('sizeLabel').textContent = '領域: ' + DIM.x + '×' + DIM.y + '×' + DIM.z + ' m';
-      needsPlace = true;
     }
 
-    // カメラの少し前・床(y=0)に配置。1m基準キューブも手前に置く
-    function placeInFront(){
-      var camPos = new THREE.Vector3(); camera.getWorldPosition(camPos);
-      var dir = new THREE.Vector3(); camera.getWorldDirection(dir); dir.y = 0;
-      if (dir.lengthSq() < 1e-6) dir.set(0,0,-1);
-      dir.normalize();
-      var p = camPos.clone().add(dir.clone().multiplyScalar(2 + DIM.z*0.5));
-      group.position.set(p.x, 0, p.z);
-      group.rotation.y = Math.atan2(dir.x, dir.z);
-      group.visible = true;
-      var rp = camPos.clone().add(dir.clone().multiplyScalar(1.2));
-      refCube.position.set(rp.x, 0.5, rp.z);
-      refCube.visible = true;
-    }
+    function render(t, frame){
+      // 配置前：hit-testで床にレティクルを表示
+      if (frame && !placed) {
+        var refSpace = renderer.xr.getReferenceSpace();
+        var session = renderer.xr.getSession();
+        if (!hitTestRequested) {
+          hitTestRequested = true;
+          if (session.requestHitTestSource) {
+            session.requestReferenceSpace('viewer').then(function(vs){
+              session.requestHitTestSource({ space: vs }).then(function(s){ hitTestSource = s; });
+            });
+          }
+        }
+        if (hitTestSource) {
+          var results = frame.getHitTestResults(hitTestSource);
+          if (results.length) {
+            var pose = results[0].getPose(refSpace);
+            reticle.visible = true;
+            reticle.matrix.fromArray(pose.transform.matrix);
+          } else { reticle.visible = false; }
+        }
+      }
 
-    function render(t){
-      if (needsPlace && renderer.xr.isPresenting) { placeInFront(); needsPlace = false; }
-
-      if (!paused && group.visible) {
+      if (!paused && placed && group.visible) {
         var dt = lastT ? Math.min((t - lastT)/1000, 0.05) : 0.016;
         var hx=DIM.x*0.5, hy=DIM.y, hz=DIM.z*0.5;
         for (var i=0;i<COUNT;i++){
